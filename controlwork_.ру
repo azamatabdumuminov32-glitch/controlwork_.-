@@ -1,0 +1,531 @@
+Азамат, [12.11.2025 23:20]
+all_answers = ["""
+#!/usr/bin/env python3
+\"\"\"Library Manager Pro - single-file implementation suitable for copying into VS Code.
+
+This script implements:
+- OOP classes: Person, Author, Reader, Book, PremiumReader
+- SQLite3 DB manager with tables: authors, readers, books, borrowings
+- CRUD operations, analytics (count by genre, authors with >3 books), and a VIEW
+- A simple console menu
+
+Paste this entire string into a .py file in VS Code and run.
+\"\"\"
+
+import sqlite3
+from typing import Optional, List, Tuple
+from dataclasses import dataclass, field
+import datetime
+import sys
+
+# ----------------------------
+# Models (OOP)
+# ----------------------------
+
+@dataclass
+class Person:
+    name: str
+    email: str
+
+    def str(self):
+        return f\"{self.class.name}(name={self.name}, email={self.email})\"
+
+    def repr(self):
+        return self.str()
+
+    def contact(self):
+        return f\"Contact {self.name} via {self.email}\"
+
+@dataclass
+class Author(Person):
+    biography: Optional[str] = ''
+
+    def short_bio(self, max_len=100):
+        return (self.biography[:max_len] + '...') if self.biography and len(self.biography) > max_len else self.biography
+
+@dataclass
+class Reader(Person):
+    card_number: str
+
+    def eq(self, other):
+        if not isinstance(other, Reader):
+            return False
+        return self.card_number == other.card_number
+
+class PremiumReader(Reader):
+    # Example of multiple inheritance not strictly necessary here, but show extension:
+    vip_since: Optional[str] = None
+    perks: List[str] = field(default_factory=lambda: ['extended_borrow'])
+
+    def make_vip(self):
+        self.vip_since = datetime.date.today().isoformat()
+        return self.vip_since
+
+@dataclass
+class Book:
+    title: str
+    genre: str
+    author_id: int
+    is_borrowed: bool = False
+    id: Optional[int] = None
+
+    def borrow(self):
+        if self.is_borrowed:
+            raise ValueError('Book already borrowed')
+        self.is_borrowed = True
+
+    def give_back(self):
+        if not self.is_borrowed:
+            raise ValueError('Book is not borrowed')
+        self.is_borrowed = False
+
+    def str(self):
+        return f\"Book(id={self.id}, title={self.title}, genre={self.genre}, author_id={self.author_id}, borrowed={self.is_borrowed})\"
+
+# ----------------------------
+# DB Layer
+# ----------------------------
+
+class DBManager:
+    def init(self, db_path: str = 'library.db'):
+        self.db_path = db_path
+        self.conn = sqlite3.connect(self.db_path)
+        self.conn.row_factory = sqlite3.Row
+        self.create_tables()
+        self.create_views()
+
+    def create_tables(self):
+        cur = self.conn.cursor()
+        cur.executescript(\"\"\"
+        PRAGMA foreign_keys = ON;
+
+        CREATE TABLE IF NOT EXISTS authors (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            email TEXT,
+            biography TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS readers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            email TEXT,
+            card_number TEXT UNIQUE
+        );
+
+        CREATE TABLE IF NOT EXISTS books (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            genre TEXT,
+            author_id INTEGER,
+            is_borrowed INTEGER DEFAULT 0,
+            FOREIGN KEY(author_id) REFERENCES authors(id) ON DELETE SET NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS borrowings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            book_id INTEGER NOT NULL,
+            reader_id INTEGER NOT NULL,
+            borrowed_at TEXT NOT NULL,
+            returned_at TEXT,
+            FOREIGN KEY(book_id) REFERENCES books(id),
+            FOREIGN KEY(reader_id) REFERENCES readers(id)
+        );
+        \"\"\")
+        self.conn.commit()
+
+Азамат, [12.11.2025 23:20]
+def create_views(self):
+        cur = self.conn.cursor()
+        # Create a view showing borrowed books with author and reader names
+        cur.execute(\"\"\"CREATE VIEW IF NOT EXISTS borrowed_books_view AS
+            SELECT b.id as book_id, b.title as book_title, a.name as author_name,
+                   r.name as reader_name, br.borrowed_at, br.returned_at
+            FROM borrowings br
+            JOIN books b ON br.book_id = b.id
+            LEFT JOIN authors a ON b.author_id = a.id
+            LEFT JOIN readers r ON br.reader_id = r.id
+            WHERE br.returned_at IS NULL;
+        \"\"\")
+        self.conn.commit()
+
+    # ---------- Authors ----------
+    def add_author(self, name: str, email: str = '', biography: str = '') -> int:
+        cur = self.conn.cursor()
+        cur.execute('INSERT INTO authors (name, email, biography) VALUES (?, ?, ?)', (name, email, biography))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def get_authors(self) -> List[sqlite3.Row]:
+        cur = self.conn.cursor()
+        cur.execute('SELECT * FROM authors')
+        return cur.fetchall()
+
+    def update_author(self, author_id: int, name: Optional[str] = None, email: Optional[str] = None, biography: Optional[str] = None):
+        cur = self.conn.cursor()
+        updates = []
+        params = []
+        if name is not None:
+            updates.append('name = ?'); params.append(name)
+        if email is not None:
+            updates.append('email = ?'); params.append(email)
+        if biography is not None:
+            updates.append('biography = ?'); params.append(biography)
+        params.append(author_id)
+        cur.execute(f'UPDATE authors SET {\", \".join(updates)} WHERE id = ?', params)
+        self.conn.commit()
+
+    def delete_author(self, author_id: int):
+        cur = self.conn.cursor()
+        cur.execute('DELETE FROM authors WHERE id = ?', (author_id,))
+        self.conn.commit()
+
+    # ---------- Readers ----------
+    def add_reader(self, name: str, email: str, card_number: str) -> int:
+        cur = self.conn.cursor()
+        cur.execute('INSERT INTO readers (name, email, card_number) VALUES (?, ?, ?)', (name, email, card_number))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def get_readers(self) -> List[sqlite3.Row]:
+        cur = self.conn.cursor()
+        cur.execute('SELECT * FROM readers')
+        return cur.fetchall()
+
+    def update_reader(self, reader_id: int, name: Optional[str] = None, email: Optional[str] = None, card_number: Optional[str] = None):
+        cur = self.conn.cursor()
+        updates = []
+        params = []
+        if name is not None:
+            updates.append('name = ?'); params.append(name)
+        if email is not None:
+            updates.append('email = ?'); params.append(email)
+        if card_number is not None:
+            updates.append('card_number = ?'); params.append(card_number)
+        params.append(reader_id)
+        cur.execute(f'UPDATE readers SET {\", \".join(updates)} WHERE id = ?', params)
+        self.conn.commit()
+
+    def delete_reader(self, reader_id: int):
+        cur = self.conn.cursor()
+        cur.execute('DELETE FROM readers WHERE id = ?', (reader_id,))
+        self.conn.commit()
+
+    # ---------- Books ----------
+    def add_book(self, title: str, genre: str, author_id: int) -> int:
+        cur = self.conn.cursor()
+        cur.execute('INSERT INTO books (title, genre, author_id) VALUES (?, ?, ?)', (title, genre, author_id))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def get_books(self, filter_genre: Optional[str] = None, filter_author_id: Optional[int] = None, only_available: Optional[bool] = None) -> List[sqlite3.Row]:
+        cur = self.conn.cursor()
+        clauses = []
+        params = []
+        if filter_genre:
+
+Азамат, [12.11.2025 23:20]
+clauses.append('genre = ?'); params.append(filter_genre)
+        if filter_author_id is not None:
+            clauses.append('author_id = ?'); params.append(filter_author_id)
+        if only_available is True:
+            clauses.append('is_borrowed = 0')
+        if only_available is False:
+            clauses.append('is_borrowed = 1')
+        where = ('WHERE ' + ' AND '.join(clauses)) if clauses else ''
+        query = f'SELECT * FROM books {where}'
+        cur.execute(query, params)
+        return cur.fetchall()
+
+    def update_book(self, book_id: int, title: Optional[str] = None, genre: Optional[str] = None, author_id: Optional[int] = None, is_borrowed: Optional[int] = None):
+        cur = self.conn.cursor()
+        updates = []
+        params = []
+        if title is not None:
+            updates.append('title = ?'); params.append(title)
+        if genre is not None:
+            updates.append('genre = ?'); params.append(genre)
+        if author_id is not None:
+            updates.append('author_id = ?'); params.append(author_id)
+        if is_borrowed is not None:
+            updates.append('is_borrowed = ?'); params.append(is_borrowed)
+        params.append(book_id)
+        cur.execute(f'UPDATE books SET {\", \".join(updates)} WHERE id = ?', params)
+        self.conn.commit()
+
+    def delete_book(self, book_id: int):
+        cur = self.conn.cursor()
+        cur.execute('DELETE FROM books WHERE id = ?', (book_id,))
+        self.conn.commit()
+
+    # ---------- Borrowing ----------
+    def borrow_book(self, book_id: int, reader_id: int) -> int:
+        cur = self.conn.cursor()
+        # Check availability
+        cur.execute('SELECT is_borrowed FROM books WHERE id = ?', (book_id,))
+        row = cur.fetchone()
+        if not row:
+            raise ValueError('Book not found')
+        if row['is_borrowed']:
+            raise ValueError('Book already borrowed')
+        # Mark book as borrowed
+        cur.execute('UPDATE books SET is_borrowed = 1 WHERE id = ?', (book_id,))
+        borrowed_at = datetime.datetime.now().isoformat()
+        cur.execute('INSERT INTO borrowings (book_id, reader_id, borrowed_at) VALUES (?, ?, ?)', (book_id, reader_id, borrowed_at))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def return_book(self, borrowing_id: int):
+        cur = self.conn.cursor()
+        cur.execute('SELECT book_id, returned_at FROM borrowings WHERE id = ?', (borrowing_id,))
+        row = cur.fetchone()
+        if not row:
+            raise ValueError('Borrowing record not found')
+        if row['returned_at'] is not None:
+            raise ValueError('Already returned')
+        returned_at = datetime.datetime.now().isoformat()
+        cur.execute('UPDATE borrowings SET returned_at = ? WHERE id = ?', (returned_at, borrowing_id))
+        # set book as available
+        cur.execute('UPDATE books SET is_borrowed = 0 WHERE id = ?', (row['book_id'],))
+        self.conn.commit()
+
+    def get_active_borrowings(self) -> List[sqlite3.Row]:
+        cur = self.conn.cursor()
+        cur.execute('SELECT * FROM borrowings WHERE returned_at IS NULL')
+        return cur.fetchall()
+
+    # ---------- Analytics ----------
+    def count_books_by_genre(self) -> List[Tuple[str, int]]:
+        cur = self.conn.cursor()
+        cur.execute('SELECT genre, COUNT(*) as cnt FROM books GROUP BY genre')
+        return cur.fetchall()
+
+    def authors_with_more_than_n_books(self, n: int = 3) -> List[sqlite3.Row]:
+        cur = self.conn.cursor()
+        cur.execute('''
+            SELECT a.*, COUNT(b.id) as book_count
+            FROM authors a
+            JOIN books b ON b.author_id = a.id
+            GROUP BY a.id
+            HAVING book_count > ?
+        ''', (n,))
+        return cur.fetchall()
+
+    def get_borrowed_books_view(self) -> List[sqlite3.Row]:
+        cur = self.conn.cursor()
+        cur.execute('SELECT * FROM borrowed_books_view')
+        return cur.fetchall()
+
+    def close(self):
+        self.conn.close()
+
+# ----------------------------
+# Service Layer
+# ----------------------------
+
+Азамат, [12.11.2025 23:20]
+class LibraryService:
+    def init(self, db: DBManager):
+        self.db = db
+
+    # Authors
+    def create_author(self, name: str, email: str = '', bio: str = '') -> int:
+        return self.db.add_author(name, email, bio)
+
+    def list_authors(self):
+        return self.db.get_authors()
+
+    # Readers
+    def create_reader(self, name: str, email: str, card_number: str) -> int:
+        return self.db.add_reader(name, email, card_number)
+
+    def list_readers(self):
+        return self.db.get_readers()
+
+    # Books
+    def create_book(self, title: str, genre: str, author_id: int) -> int:
+        return self.db.add_book(title, genre, author_id)
+
+    def list_books(self, genre: Optional[str] = None, author_id: Optional[int] = None, available: Optional[bool] = None):
+        return self.db.get_books(filter_genre=genre, filter_author_id=author_id, only_available=available)
+
+    # Borrow/Return
+    def borrow(self, book_id: int, reader_id: int) -> int:
+        return self.db.borrow_book(book_id, reader_id)
+
+    def return_by_borrowing_id(self, borrowing_id: int):
+        return self.db.return_book(borrowing_id)
+
+    # Analytics
+    def books_by_genre(self):
+        return self.db.count_books_by_genre()
+
+    def prolific_authors(self, threshold=3):
+        return self.db.authors_with_more_than_n_books(threshold)
+
+    def view_borrowed(self):
+        return self.db.get_borrowed_books_view()
+
+# ----------------------------
+# Console UI
+# ----------------------------
+
+def print_row_list(rows):
+    if not rows:
+        print('No records.')
+        return
+    for row in rows:
+        print(dict(row))
+
+def seed_sample_data(service: LibraryService):
+    # Add sample authors, readers, books if DB empty
+    authors = service.list_authors()
+    if authors:
+        return
+    a1 = service.create_author('George Orwell', 'orwell@example.com', 'Author of 1984 and Animal Farm.')
+    a2 = service.create_author('Jane Austen', 'austen@example.com', 'Famous romantic novelist.')
+    r1 = service.create_reader('Alice', 'alice@example.com', 'CARD1001')
+    r2 = service.create_reader('Bob', 'bob@example.com', 'CARD1002')
+    b1 = service.create_book('1984', 'Dystopia', a1)
+    b2 = service.create_book('Animal Farm', 'Satire', a1)
+    b3 = service.create_book('Pride and Prejudice', 'Romance', a2)
+    b4 = service.create_book('Emma', 'Romance', a2)
+    b5 = service.create_book('Mansfield Park', 'Romance', a2)
+    # Make one borrowing
+    try:
+        service.borrow(b1, r1)
+    except Exception:
+        pass
+
+def console_menu():
+    db = DBManager()
+    service = LibraryService(db)
+    seed_sample_data(service)
+
+    menu = """
+Library Manager Pro - Menu
+1. Add author
+2. List authors
+3. Update author
+4. Delete author
+5. Add reader
+6. List readers
+7. Update reader
+8. Delete reader
+9. Add book
+10. List books
+11. Update book
+12. Delete book
+13. Borrow book
+14. Return book (by borrowing id)
+15. Show active borrowings
+16. Analytics: books by genre
+17. Analytics: authors with > N books
+18. View borrowed books (VIEW)
+0. Exit
+"""
+
+    while True:
+        print(menu)
+        choice = input('Enter option: ').strip()
+        try:
+            if choice == '1':
+                name = input('Author name: ')
+                email = input('Author email: ')
+                bio = input('Biography: ')
+                aid = service.create_author(name, email, bio)
+                print(f'Author created with id {aid}')
+            elif choice == '2':
+                authors = service.list_authors()
+                print_row_list(authors)
+            elif choice == '3':
+                aid = int(input('Author id to update: '))
+                name = input('New name (leave blank to keep): ').strip() or None
+                email = input('New email (leave blank to keep): ').strip() or None
+
+Азамат, [12.11.2025 23:20]
+bio = input('New bio (leave blank to keep): ').strip() or None
+                # Use DBManager directly for flexible update
+                service.db.update_author(aid, name=name, email=email, biography=bio)
+                print('Author updated.')
+            elif choice == '4':
+                aid = int(input('Author id to delete: '))
+                service.db.delete_author(aid)
+                print('Author deleted.')
+            elif choice == '5':
+                name = input('Reader name: ')
+                email = input('Reader email: ')
+                card = input('Card number: ')
+                rid = service.create_reader(name, email, card)
+                print(f'Reader created with id {rid}')
+            elif choice == '6':
+                readers = service.list_readers()
+                print_row_list(readers)
+            elif choice == '7':
+                rid = int(input('Reader id to update: '))
+                name = input('New name (blank to keep): ').strip() or None
+                email = input('New email (blank to keep): ').strip() or None
+                card = input('New card_number (blank to keep): ').strip() or None
+                service.db.update_reader(rid, name=name, email=email, card_number=card)
+                print('Reader updated.')
+            elif choice == '8':
+                rid = int(input('Reader id to delete: '))
+                service.db.delete_reader(rid)
+                print('Reader deleted.')
+            elif choice == '9':
+                title = input('Book title: ')
+                genre = input('Genre: ')
+                author_id = int(input('Author id: '))
+                bid = service.create_book(title, genre, author_id)
+                print(f'Book created with id {bid}')
+            elif choice == '10':
+                f_genre = input('Filter genre (blank for none): ').strip() or None
+                f_author = input('Filter author id (blank for none): ').strip()
+                f_author = int(f_author) if f_author else None
+                av = input('Only available? (y/n/blank for both): ').strip().lower()
+                av_flag = None
+                if av == 'y': av_flag = True
+                if av == 'n': av_flag = False
+                books = service.list_books(genre=f_genre, author_id=f_author, available=av_flag)
+                print_row_list(books)
+            elif choice == '11':
+                bid = int(input('Book id to update: '))
+                title = input('New title (blank to keep): ').strip() or None
+                genre = input('New genre (blank to keep): ').strip() or None
+                a_id = input('New author id (blank to keep): ').strip()
+                a_id = int(a_id) if a_id else None
+                borrowed = input('Is borrowed? (1 or 0 or blank to keep): ').strip()
+                borrowed = int(borrowed) if borrowed in ('0','1') else None
+                service.db.update_book(bid, title=title, genre=genre, author_id=a_id, is_borrowed=borrowed)
+                print('Book updated.')
+            elif choice == '12':
+                bid = int(input('Book id to delete: '))
+                service.db.delete_book(bid)
+                print('Book deleted.')
+            elif choice == '13':
+                bid = int(input('Book id to borrow: '))
+                rid = int(input('Reader id who borrows: '))
+                borrow_id = service.borrow(bid, rid)
+                print(f'Borrowing recorded with id {borrow_id}')
+            elif choice == '14':
+                bor_id = int(input('Borrowing id to return: '))
+                service.return_by_borrowing_id(bor_id)
+                print('Book returned.')
+            elif choice == '15':
+                active = service.db.get_active_borrowings()
+                print_row_list(active)
+
+Азамат, [12.11.2025 23:20]
+elif choice == '16':
+                stats = service.books_by_genre()
+                if not stats:
+                    print('No data.')
+                else:
+                    for row in stats:
+                        print(f\"Genre: {row['genre'] if 'genre' in row.keys() else row[0]} -> Count: {row['cnt'] if 'cnt' in row.keys() else row[1]}\")
+            elif choice == '17':
+                n = int(input('Threshold N (default 3): ') or '3')
+                authors = service.prolific_authors(n)
+                print_row_list(authors)
+            elif choice == '18':
+                view = service.view_bo
